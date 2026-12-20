@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Row, Col, Container } from "react-bootstrap";
 import Editor from "./WebEditor/Editor";
 import Footer from "./Footer";
@@ -26,8 +26,22 @@ function LaunguageManager() {
   const [css, updateCss] = useState(cssVal);
   const [js, updateJs] = useState(jsVal);
 
-  const cssURL = getBlobURL(css, "text/css");
-  const jsURL = getBlobURL(js, "text/javascript");
+  // Memoized so a Blob URL is only (re)created when its source actually
+  // changes, not on every render.
+  const cssURL = useMemo(() => getBlobURL(css, "text/css"), [css]);
+  const jsURL = useMemo(() => getBlobURL(js, "text/javascript"), [js]);
+
+  // Each getBlobURL() call allocates a new object: URL.createObjectURL()
+  // pins a Blob in memory until it is explicitly revoked. The previous
+  // version created one on every keystroke and never revoked the old one,
+  // leaking a Blob per keystroke for the life of the tab. Revoking the
+  // previous URL whenever a new one replaces it keeps memory bounded.
+  useEffect(() => {
+    return () => {
+      URL.revokeObjectURL(cssURL);
+      URL.revokeObjectURL(jsURL);
+    };
+  }, [cssURL, jsURL]);
 
   const srcDoc = `
       <!DOCTYPE html>
@@ -42,11 +56,19 @@ function LaunguageManager() {
         </body>
       </html>`;
 
+  // Persist to localStorage on a 500ms debounce instead of on every
+  // keystroke. (The previous setTimeout here had an empty callback, so it
+  // never actually delayed anything — every keystroke triggered 3
+  // synchronous localStorage writes.) Debouncing cuts writes from O(keystrokes)
+  // to roughly O(pauses-in-typing), which matters for battery/CPU use on
+  // mobile and for any device with slower storage.
   useEffect(() => {
-    setTimeout(() => {}, 500);
-    updateHtmlStrorage(html);
-    updateCssStrorage(css);
-    updateJsStrorage(js);
+    const persist = setTimeout(() => {
+      updateHtmlStrorage(html);
+      updateCssStrorage(css);
+      updateJsStrorage(js);
+    }, 500);
+    return () => clearTimeout(persist);
   }, [html, css, js]);
 
   return (
